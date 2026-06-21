@@ -10,7 +10,11 @@ from urllib.parse import parse_qs, urlparse
 import torch
 import yaml
 from huggingface_hub import get_token, hf_api, hf_hub_download, snapshot_download
-from huggingface_hub.constants import HF_HUB_ENABLE_HF_TRANSFER
+try:
+    from huggingface_hub.constants import HF_HUB_ENABLE_HF_TRANSFER
+except ImportError:
+    import os as _os
+    HF_HUB_ENABLE_HF_TRANSFER = _os.environ.get("HF_HUB_ENABLE_HF_TRANSFER", "0") == "1"
 from huggingface_hub.utils.tqdm import tqdm as hf_tqdm
 from tqdm.contrib.concurrent import thread_map
 
@@ -103,7 +107,12 @@ def load_transcoders(
 
         _validate_transcoder_set_layers(config)
         transcoder_paths = resolve_transcoder_paths(config)
-        is_gemma_scope = "gemma-scope" in config.get("repo_id", "")
+        repo_id = config.get("repo_id", "")
+        is_gemma_scope_2 = (
+            config.get("weight_format") == "gemma_scope_2"
+            or "gemma-scope-2-" in repo_id
+        )
+        is_gemma_scope = (not is_gemma_scope_2) and "gemma-scope" in repo_id
 
         return load_transcoder_set(
             transcoder_paths,
@@ -111,6 +120,7 @@ def load_transcoders(
             feature_input_hook=config["feature_input_hook"],
             feature_output_hook=config["feature_output_hook"],
             gemma_scope=is_gemma_scope,
+            gemma_scope_2=is_gemma_scope_2,
             dtype=dtype,
             device=device,
             lazy_encoder=lazy_encoder,

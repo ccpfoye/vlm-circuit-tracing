@@ -19,13 +19,19 @@ def convert_gemma3_weights(gemma, cfg: HookedTransformerConfig):
     # Gemma has no biases anywhere
     for l in range(cfg.n_layers):
         # HACK to get the positional embeddings from HF model (theres currently a bug in the TLens implementation)
-        if gemma.model.language_model.layers[l].self_attn.is_sliding:
-            rotary_emb = gemma.model.language_model.rotary_emb_local
-        else:
-            rotary_emb = gemma.model.language_model.rotary_emb
+        is_sliding = gemma.model.language_model.layers[l].self_attn.is_sliding
+        rotary_emb = gemma.model.language_model.rotary_emb
+        rotary_kwargs = {}
+        # New transformers API uses a single rotary_emb with layer_type kwarg
+        import inspect as _inspect
+        if "layer_type" in _inspect.signature(rotary_emb.forward).parameters:
+            rotary_kwargs["layer_type"] = "sliding_attention" if is_sliding else "full_attention"
+        elif is_sliding:
+            rotary_emb = getattr(gemma.model.language_model, "rotary_emb_local", rotary_emb)
         pos_embed = rotary_emb(
             torch.ones(1, device=gemma.device, dtype=cfg.dtype),
             torch.arange(cfg.n_ctx, device=gemma.device).unsqueeze(0),
+            **rotary_kwargs,
         )
         cos, sin = pos_embed
         state_dict[f"blocks.{l}.attn.rotary_cos"] = cos.squeeze(0).to(cfg.device)

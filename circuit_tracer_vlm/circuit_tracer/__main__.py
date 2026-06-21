@@ -471,7 +471,7 @@ def run_train_plt(args):
 
 
 def run_server(args):
-    from circuit_tracer.frontend.local_server import serve
+    from circuit_tracer_vlm.circuit_tracer.frontend.local_server import serve
 
     logging.info(f"Starting server on port {args.port}...")
     logging.info(f"Serving data from: {os.path.abspath(args.graph_file_dir)}")

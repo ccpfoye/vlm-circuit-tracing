@@ -28,7 +28,11 @@ from transformers import AutoTokenizer
 
 from transformer_lens.FactoredMatrix import FactoredMatrix
 
-CACHE_DIR = transformers.TRANSFORMERS_CACHE
+try:
+    CACHE_DIR = transformers.TRANSFORMERS_CACHE
+except AttributeError:
+    import os
+    CACHE_DIR = os.path.join(os.path.expanduser("~"), ".cache", "huggingface", "transformers")
 USE_DEFAULT_VALUE = None
 
 

@@ -13,7 +13,7 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 logger.propagate = False
 
-DEFAULT_FRONTEND_DIR = files("circuit_tracer") / "frontend/assets"
+DEFAULT_FRONTEND_DIR = files("circuit_tracer_vlm.circuit_tracer") / "frontend/assets"
 
 class ListHandler(logging.Handler):
     """Handler that appends log records to a list."""

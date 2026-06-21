@@ -46,6 +46,7 @@ class SingleLayerTranscoder(nn.Module):
         device: torch.device | None = None,
         dtype: torch.dtype = torch.bfloat16,
         top_k: int | None = 48,
+        weight_format: str = "standard",
     ):
         super().__init__()
 
@@ -59,6 +60,7 @@ class SingleLayerTranscoder(nn.Module):
         self.lazy_encoder = lazy_encoder
         self.lazy_decoder = lazy_decoder
         self.top_k = top_k
+        self.weight_format = weight_format
 
         if lazy_encoder or lazy_decoder:
             assert self.transcoder_path is not None, "Transcoder path must be set for lazy loading"
@@ -98,10 +100,13 @@ class SingleLayerTranscoder(nn.Module):
 
         if name == "W_enc" and self.lazy_encoder and self.transcoder_path is not None:
             with safe_open(self.transcoder_path, framework="pt", device=self.device.type) as f:
+                if self.weight_format == "gemma_scope_2":
+                    return f.get_tensor("w_enc").T.contiguous().to(self.dtype)
                 return f.get_tensor("W_enc").to(self.dtype)
         elif name == "W_dec" and self.lazy_decoder and self.transcoder_path is not None:
             with safe_open(self.transcoder_path, framework="pt", device=self.device.type) as f:
-                return f.get_tensor("W_dec").to(self.dtype)
+                key = "w_dec" if self.weight_format == "gemma_scope_2" else "W_dec"
+                return f.get_tensor(key).to(self.dtype)
 
         return super().__getattr__(name)
 
@@ -113,7 +118,8 @@ class SingleLayerTranscoder(nn.Module):
         if isinstance(to_read, torch.Tensor):
             to_read = to_read.cpu()
         with safe_open(self.transcoder_path, framework="pt", device=self.device.type) as f:
-            return f.get_slice("W_dec")[to_read].to(self.dtype)
+            key = "w_dec" if self.weight_format == "gemma_scope_2" else "W_dec"
+            return f.get_slice(key)[to_read].to(self.dtype)
 
     def encode(self, input_acts, apply_activation_function: bool = True):
 
@@ -485,6 +491,54 @@ def load_relu_transcoder(
     return transcoder.to(dtype)
 
 
+def load_gemma_scope_2_transcoder(
+    path: str,
+    layer: int,
+    device: torch.device | None = None,
+    dtype: torch.dtype = torch.float32,
+    lazy_encoder: bool = True,
+    lazy_decoder: bool = True,
+    top_k: int | None = 48,
+    **kwargs,
+) -> SingleLayerTranscoder:
+    """Load a GemmaScope-2 JumpReLU transcoder from safetensors with lowercase weight keys."""
+    if device is None:
+        device = get_default_device()
+
+    param_dict = {}
+    with safe_open(path, framework="pt", device=device.type) as f:
+        for k in f.keys():
+            if lazy_encoder and k == "w_enc":
+                continue
+            if lazy_decoder and k == "w_dec":
+                continue
+            param_dict[k] = f.get_tensor(k)
+
+    d_transcoder = param_dict["b_enc"].shape[0]
+    d_model = param_dict["b_dec"].shape[0]
+
+    threshold = param_dict.pop("threshold")
+    param_dict["activation_function.threshold"] = threshold
+
+    if "w_enc" in param_dict:
+        param_dict["W_enc"] = param_dict.pop("w_enc").T.contiguous()
+    if "w_dec" in param_dict:
+        param_dict["W_dec"] = param_dict.pop("w_dec")
+
+    activation_function = JumpReLU(threshold, 0.1)
+    with torch.device("meta"):
+        transcoder = SingleLayerTranscoder(
+            d_model, d_transcoder, activation_function, layer,
+            transcoder_path=path,
+            lazy_encoder=lazy_encoder,
+            lazy_decoder=lazy_decoder,
+            top_k=top_k,
+            weight_format="gemma_scope_2",
+        )
+    transcoder.load_state_dict(param_dict, assign=True)
+    return transcoder.to(dtype)
+
+
 def load_transcoder_set(
     transcoder_paths: dict,
     scan: str,
@@ -493,6 +547,7 @@ def load_transcoder_set(
     device: torch.device | None = None,
     dtype: torch.dtype = torch.float32,
     gemma_scope: bool = False,
+    gemma_scope_2: bool = False,
     lazy_encoder: bool = True,
     lazy_decoder: bool = True,
     top_k: int | None = 48,
@@ -517,7 +572,12 @@ def load_transcoder_set(
     """
 
     transcoders = {}
-    load_fn = load_gemma_scope_transcoder if gemma_scope else load_relu_transcoder
+    if gemma_scope_2:
+        load_fn = load_gemma_scope_2_transcoder
+    elif gemma_scope:
+        load_fn = load_gemma_scope_transcoder
+    else:
+        load_fn = load_relu_transcoder
     for layer in range(len(transcoder_paths)):
         transcoders[layer] = load_fn(
             transcoder_paths[layer],

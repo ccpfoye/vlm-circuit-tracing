@@ -113,7 +113,9 @@ class ReplacementModel(HookedVLTransformer):
             torch_dtype=model_dtype,
         )
         processor = AutoProcessor.from_pretrained(model_name)
-        inner_model.vision_model = inner_model.vision_tower
+        inner_model.vision_model = getattr(inner_model, "vision_tower", None) or inner_model.model.vision_tower
+        if not hasattr(inner_model, "multi_modal_projector"):
+            inner_model.multi_modal_projector = inner_model.model.multi_modal_projector
         model = super().from_pretrained(
             model_name,
             hf_model=inner_model,
